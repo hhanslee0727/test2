@@ -51,7 +51,11 @@ class Product(models.Model):
     @property
     def ingredient_names(self):
         """재료 이름을 가나다순으로 최대 3개, 나머지는 '외 N개'로 줄인다. (요구사항 R3)"""
-        names = [i.name for i in self.ingredients.order_by("name")]
+        # 목록 화면은 재료를 이름순으로 미리 읽어 sorted_ingredients에 둔다(catalog/views.py:product_list).
+        if hasattr(self, "sorted_ingredients"):
+            names = [i.name for i in self.sorted_ingredients]
+        else:
+            names = [i.name for i in self.ingredients.order_by("name")]
         if len(names) <= 3:
             return ", ".join(names)
         return f"{', '.join(names[:3])} 외 {len(names) - 3}개"
@@ -59,13 +63,22 @@ class Product(models.Model):
     @property
     def stock_total(self):
         """영업 중인 매장의 재고만 더한다. 휴업 매장 재고는 팔 수 없으므로 빼야 한다. (요구사항 R4)"""
-        total = self.stocks.filter(store__is_open=True).aggregate(total=Sum("quantity"))["total"]
+        # 목록 화면은 영업 매장 재고 합을 open_stock_total로 미리 읽는다(catalog/views.py:product_list).
+        if hasattr(self, "open_stock_total"):
+            total = self.open_stock_total
+        else:
+            total = self.stocks.filter(store__is_open=True).aggregate(total=Sum("quantity"))["total"]
         return total or 0
 
     @property
     def rating_summary(self):
         """숨김 리뷰를 뺀 평균 별점을 소수 첫째 자리까지(둘째 자리에서 반올림) 보여 준다. (요구사항 R5)"""
-        agg = self.reviews.filter(is_hidden=False).aggregate(total=Sum("rating"), count=Count("id"))
+        # 목록 화면은 보이는 리뷰의 합과 수를 visible_review_total · visible_review_count로 미리 읽는다
+        # (catalog/views.py:product_list). 상품 상세는 미리 읽은 값이 없어 아래 쿼리를 쓴다.
+        if hasattr(self, "visible_review_total") and hasattr(self, "visible_review_count"):
+            agg = {"total": self.visible_review_total, "count": self.visible_review_count}
+        else:
+            agg = self.reviews.filter(is_hidden=False).aggregate(total=Sum("rating"), count=Count("id"))
         if not agg["count"]:
             return "리뷰 없음"
         average = (Decimal(agg["total"]) / Decimal(agg["count"])).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
